@@ -1,0 +1,116 @@
+"""queue/<id>/item.json 중 때가 된 글 한 편만 인스타에 올리고 댓글 3개를 단다 (GitHub Actions에서 돈다).
+item.json: {"due": "2026-12-24 09:00" (한국 시각), "caption": "...", "mark": "중복 확인용 캡션 일부",
+            "video": "reel.mp4", "comments": ["..", ".."], "label": ".."}
+- 정한 시각보다 70분 넘게 늦으면 올리지 않고 쉼(몰림 방지). 한 번에 한 편만.
+- 실패해도 다시 하지 않음(done.json에 실패를 적어 두면 다음 실행이 건너뜀).
+"""
+import json, os, sys, time, datetime, urllib.request, urllib.parse, urllib.error
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+Q, LOG = ROOT / "queue", ROOT / "log.tsv"
+KST = datetime.timezone(datetime.timedelta(hours=9))
+now = datetime.datetime.now(KST)
+tok, ig = os.environ.get("IG_TOKEN", ""), os.environ.get("IG_USER_ID", "")
+API = "https://graph.facebook.com/v23.0"
+
+
+def say(*a): print(*a, flush=True)
+
+
+def log(item, status, url=""):
+    with open(LOG, "a", encoding="utf-8") as f:
+        f.write(f"{now:%Y-%m-%d %H:%M}\t{item}\t{status}\t{url}\n")
+
+
+def done(d, status, url=""):
+    (d / "done.json").write_text(json.dumps({"at": f"{now:%Y-%m-%d %H:%M}", "status": status, "url": url},
+                                            ensure_ascii=False), encoding="utf-8")
+    log(d.name, status, url)
+
+
+items = []
+for d in sorted(p for p in Q.iterdir() if p.is_dir()):
+    f = d / "item.json"
+    if not f.exists() or (d / "done.json").exists():
+        continue
+    it = json.loads(f.read_text(encoding="utf-8"))
+    due = datetime.datetime.strptime(it["due"], "%Y-%m-%d %H:%M").replace(tzinfo=KST)
+    if due <= now:
+        items.append((due, d, it))
+if not items:
+    say("쉼: 때가 된 글 없음"); sys.exit(0)
+items.sort(key=lambda x: x[0])
+# 너무 늦은 것은 모두 쉼 처리, 남은 것 중 가장 이른 한 편만 올린다
+live = []
+for due, d, it in items:
+    if (now - due).total_seconds() > 70 * 60:
+        done(d, "늦어서 쉼"); say("쉼: 70분 넘게 늦음", d.name)
+    else:
+        live.append((due, d, it))
+if not live:
+    sys.exit(0)
+if not tok or not ig:
+    say("멈춤: 비밀값(IG_TOKEN, IG_USER_ID) 없음"); sys.exit(1)
+due, d, it = live[0]
+
+
+def call(method, path, params=None):
+    p = dict(params or {}); p["access_token"] = tok
+    data = urllib.parse.urlencode(p).encode()
+    req = (urllib.request.Request(f"{API}/{path}?{data.decode()}") if method == "GET"
+           else urllib.request.Request(f"{API}/{path}", data=data, method="POST"))
+    try:
+        return json.loads(urllib.request.urlopen(req, timeout=120).read())
+    except urllib.error.HTTPError as e:
+        msg = e.read().decode()[:300].replace(tok, "<tok>").replace(ig, "<ig>")
+        say("ERR", e.code, msg); raise RuntimeError(f"API {e.code}")
+    except Exception as e:
+        say("ERR", type(e).__name__); raise RuntimeError(type(e).__name__)
+
+
+try:
+    cap = it["caption"]
+    mark = it.get("mark") or cap[:40]
+    recent = call("GET", f"{ig}/media", {"fields": "caption,permalink", "limit": 25}).get("data", [])
+    dup = [x for x in recent if mark in (x.get("caption") or "")]
+    if dup:
+        done(d, "건너뜀(이미 올라감)", dup[0]["permalink"]); say("중복:", dup[0]["permalink"]); sys.exit(0)
+    vid = d / it.get("video", "reel.mp4")
+    r = call("POST", f"{ig}/media", {"media_type": "REELS", "upload_type": "resumable", "caption": cap,
+                                     "share_to_feed": "true"})
+    cid, uri = r["id"], r["uri"]
+    req = urllib.request.Request(uri, data=vid.read_bytes(), method="POST",
+                                 headers={"Authorization": f"OAuth {tok}", "offset": "0",
+                                          "file_size": str(vid.stat().st_size)})
+    say("upload", urllib.request.urlopen(req, timeout=300).read().decode()[:80])
+    for i in range(50):
+        s = call("GET", cid, {"fields": "status_code,status"})
+        if s.get("status_code") == "FINISHED":
+            break
+        if s.get("status_code") == "ERROR":
+            raise RuntimeError("처리 ERROR")
+        time.sleep(6)
+    else:
+        raise RuntimeError("처리 시간 초과")
+    mid = call("POST", f"{ig}/media_publish", {"creation_id": cid})["id"]
+except RuntimeError as e:
+    done(d, f"실패 {e}"); sys.exit(1)
+
+info = {}
+try:
+    info = call("GET", mid, {"fields": "permalink,caption"})
+except RuntimeError:
+    pass
+url = info.get("permalink", "")
+ok = mark in (info.get("caption") or "")
+cms = [c for c in it.get("comments", []) if c.strip()][:3]
+n = 0
+for msg in cms:
+    time.sleep(180)
+    try:
+        call("POST", f"{mid}/comments", {"message": msg}); n += 1
+    except RuntimeError:
+        break
+done(d, ("게시됨" if ok else "게시됨(확인 필요)") + f" 댓글 {n}/{len(cms)}", url)
+say("인스타 게시", url, "댓글", n)
