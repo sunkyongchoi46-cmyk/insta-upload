@@ -69,6 +69,29 @@ def call(method, path, params=None):
         say("ERR", type(e).__name__); raise RuntimeError(type(e).__name__)
 
 
+if it.get("kind") == "story":  # 대표님 12/25 「필사 카드는 스토리로」 — 캡션·댓글 없음, 중복 확인은 done.json으로
+    try:
+        vid = d / it.get("video", "reel.mp4")
+        r = call("POST", f"{ig}/media", {"media_type": "STORIES", "upload_type": "resumable"})
+        cid, uri = r["id"], r["uri"]
+        req = urllib.request.Request(uri, data=vid.read_bytes(), method="POST",
+                                     headers={"Authorization": f"OAuth {tok}", "offset": "0",
+                                              "file_size": str(vid.stat().st_size)})
+        say("upload", urllib.request.urlopen(req, timeout=300).read().decode()[:80])
+        for i in range(50):
+            s = call("GET", cid, {"fields": "status_code,status"})
+            if s.get("status_code") == "FINISHED":
+                break
+            if s.get("status_code") == "ERROR":
+                raise RuntimeError("처리 ERROR")
+            time.sleep(6)
+        else:
+            raise RuntimeError("처리 시간 초과")
+        mid = call("POST", f"{ig}/media_publish", {"creation_id": cid})["id"]
+    except RuntimeError as e:
+        done(d, f"스토리 실패 {e}"); sys.exit(1)
+    done(d, "스토리 게시됨", mid); say("스토리 게시", mid); sys.exit(0)
+
 try:
     cap = it["caption"]
     mark = it.get("mark") or cap[:40]
