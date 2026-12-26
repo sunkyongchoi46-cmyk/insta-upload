@@ -1,7 +1,7 @@
 """queue/<id>/item.json 중 때가 된 글 한 편만 인스타에 올리고 댓글 3개를 단다 (GitHub Actions에서 돈다).
 item.json: {"due": "2026-12-24 09:00" (한국 시각), "caption": "...", "mark": "중복 확인용 캡션 일부",
             "video": "reel.mp4", "comments": ["..", ".."], "label": ".."}
-- 정한 시각보다 70분 넘게 늦으면 올리지 않고 쉼(몰림 방지). 한 번에 한 편만.
+- 늦어도 그날 밤 10시 전이면 올림(12/26: GitHub 예약이 하루 몇 번만 돌아 대부분 빠졌음). 날이 지났거나 밤 10시 넘으면 쉼. 한 번에 한 편만.
 - 실패해도 다시 하지 않음(done.json에 실패를 적어 두면 다음 실행이 건너뜀).
 """
 import json, os, sys, time, datetime, urllib.request, urllib.parse, urllib.error
@@ -44,8 +44,10 @@ items.sort(key=lambda x: x[0])
 # 너무 늦은 것은 모두 쉼 처리, 남은 것 중 가장 이른 한 편만 올린다
 live = []
 for due, d, it in items:
-    if (now - due).total_seconds() > 70 * 60:
-        done(d, "늦어서 쉼"); say("쉼: 70분 넘게 늦음", d.name)
+    if due.date() != now.date():
+        done(d, "늦어서 쉼"); say("쉼: 날이 지남", d.name)
+    elif now.hour >= 22:
+        say("기다림: 밤 10시 넘음, 내일은 쉼 처리", d.name)
     else:
         live.append((due, d, it))
 if not live:
