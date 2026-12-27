@@ -71,15 +71,28 @@ def call(method, path, params=None):
         say("ERR", type(e).__name__); raise RuntimeError(type(e).__name__)
 
 
+def upload(vid, params):
+    """영상 올리기. 거절되면 이유를 남기고 새로 한 번 더 해 본다. 그래도 안 되면 RuntimeError → 실패로 적혀 뒤 글을 막지 않는다."""
+    for t in range(2):
+        r = call("POST", f"{ig}/media", params)
+        req = urllib.request.Request(r["uri"], data=vid.read_bytes(), method="POST",
+                                     headers={"Authorization": f"OAuth {tok}", "offset": "0",
+                                              "file_size": str(vid.stat().st_size)})
+        try:
+            say("upload", urllib.request.urlopen(req, timeout=300).read().decode()[:80])
+            return r["id"]
+        except urllib.error.HTTPError as e:
+            say("upload ERR", e.code, e.read().decode(errors="replace")[:400].replace(tok, "<tok>").replace(ig, "<ig>"))
+        except Exception as e:
+            say("upload ERR", type(e).__name__)
+        time.sleep(20)
+    raise RuntimeError("영상 올리기 거절")
+
+
 if it.get("kind") == "story":  # 대표님 12/25 「필사 카드는 스토리로」 — 캡션·댓글 없음, 중복 확인은 done.json으로
     try:
         vid = d / it.get("video", "reel.mp4")
-        r = call("POST", f"{ig}/media", {"media_type": "STORIES", "upload_type": "resumable"})
-        cid, uri = r["id"], r["uri"]
-        req = urllib.request.Request(uri, data=vid.read_bytes(), method="POST",
-                                     headers={"Authorization": f"OAuth {tok}", "offset": "0",
-                                              "file_size": str(vid.stat().st_size)})
-        say("upload", urllib.request.urlopen(req, timeout=300).read().decode()[:80])
+        cid = upload(vid, {"media_type": "STORIES", "upload_type": "resumable"})
         for i in range(50):
             s = call("GET", cid, {"fields": "status_code,status"})
             if s.get("status_code") == "FINISHED":
@@ -102,13 +115,7 @@ try:
     if dup:
         done(d, "건너뜀(이미 올라감)", dup[0]["permalink"]); say("중복:", dup[0]["permalink"]); sys.exit(0)
     vid = d / it.get("video", "reel.mp4")
-    r = call("POST", f"{ig}/media", {"media_type": "REELS", "upload_type": "resumable", "caption": cap,
-                                     "share_to_feed": "true"})
-    cid, uri = r["id"], r["uri"]
-    req = urllib.request.Request(uri, data=vid.read_bytes(), method="POST",
-                                 headers={"Authorization": f"OAuth {tok}", "offset": "0",
-                                          "file_size": str(vid.stat().st_size)})
-    say("upload", urllib.request.urlopen(req, timeout=300).read().decode()[:80])
+    cid = upload(vid, {"media_type": "REELS", "upload_type": "resumable", "caption": cap, "share_to_feed": "true"})
     for i in range(50):
         s = call("GET", cid, {"fields": "status_code,status"})
         if s.get("status_code") == "FINISHED":
