@@ -114,8 +114,20 @@ try:
     dup = [x for x in recent if mark in (x.get("caption") or "")]
     if dup:
         done(d, "건너뜀(이미 올라감)", dup[0]["permalink"]); say("중복:", dup[0]["permalink"]); sys.exit(0)
-    vid = d / it.get("video", "reel.mp4")
-    cid = upload(vid, {"media_type": "REELS", "upload_type": "resumable", "caption": cap, "share_to_feed": "true"})
+    if it.get("kind") == "carousel":  # 넘겨 보는 카드(대표님 12/28 「고전 30편은 인스타 피드로 옮겨줘」). 그림은 이 저장소의 공개 주소
+        base = f"https://raw.githubusercontent.com/{os.environ['GITHUB_REPOSITORY']}/{os.environ['GITHUB_SHA']}/queue/{d.name}"
+        kids = [call("POST", f"{ig}/media", {"image_url": f"{base}/{x}", "is_carousel_item": "true"})["id"] for x in it["images"]]
+        for k in kids:  # 그림마다 준비가 끝나야 묶을 수 있다
+            for i in range(20):
+                s = call("GET", k, {"fields": "status_code"}).get("status_code")
+                if s == "FINISHED": break
+                if s == "ERROR": raise RuntimeError("카드 처리 ERROR")
+                time.sleep(3)
+            else: raise RuntimeError("카드 처리 시간 초과")
+        cid = call("POST", f"{ig}/media", {"media_type": "CAROUSEL", "children": ",".join(kids), "caption": cap})["id"]
+    else:
+        vid = d / it.get("video", "reel.mp4")
+        cid = upload(vid, {"media_type": "REELS", "upload_type": "resumable", "caption": cap, "share_to_feed": "true"})
     for i in range(50):
         s = call("GET", cid, {"fields": "status_code,status"})
         if s.get("status_code") == "FINISHED":
