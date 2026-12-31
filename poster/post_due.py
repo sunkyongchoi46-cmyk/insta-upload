@@ -86,6 +86,12 @@ def upload(vid, params):
         except Exception as e:
             say("upload ERR", type(e).__name__)
         time.sleep(20)
+    # 2026-12-31: 직접 보내기가 전에 성공한 영상까지 거절될 때가 있어, 이 저장소의 공개 주소로 가져가게 한다
+    if os.environ.get("GITHUB_REPOSITORY") and os.environ.get("GITHUB_SHA"):
+        q = {k: v for k, v in params.items() if k != "upload_type"}
+        q["video_url"] = f"https://raw.githubusercontent.com/{os.environ['GITHUB_REPOSITORY']}/{os.environ['GITHUB_SHA']}/queue/{vid.parent.name}/{vid.name}"
+        say("직접 보내기 거절 → 주소로 올리기")
+        return call("POST", f"{ig}/media", q)["id"]
     raise RuntimeError("영상 올리기 거절")
 
 
